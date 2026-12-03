@@ -2,7 +2,7 @@ import AppKit
 import Sparkle
 
 @MainActor
-final class ColermApplication: NSObject, NSApplicationDelegate {
+final class ColermApplication: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var windowController: ColermWindowController?
     private var settingsWindowController: SettingsWindowController?
     private var commandPaletteController: TerminalCommandPalettePanelController?
@@ -91,8 +91,18 @@ final class ColermApplication: NSObject, NSApplicationDelegate {
                 updaterDelegate: observer,
                 userDriverDelegate: nil
             )
+            observer.onRetryBackgroundCheck = { [weak updaterController, weak observer] in
+                guard observer?.hasReadyUpdate != true,
+                      let updater = updaterController?.updater,
+                      updater.automaticallyChecksForUpdates,
+                      !updater.sessionInProgress else {
+                    return
+                }
+                updater.checkForUpdatesInBackground()
+            }
             updateAvailabilityObserver = observer
             installUpdate = { [weak updaterController, weak observer] in
+                observer?.cancelScheduledRetry()
                 if observer?.installAndRelaunch() == true {
                     return
                 }
@@ -128,13 +138,20 @@ final class ColermApplication: NSObject, NSApplicationDelegate {
         true
     }
 
-    private func makeMainMenu(router: WorkspaceCommandRouter) -> NSMenu {
+    func makeMainMenu(router: WorkspaceCommandRouter) -> NSMenu {
         let mainMenu = NSMenu()
 
         let appMenuItem = NSMenuItem()
         let appMenu = NSMenu(title: "Colerm")
         appMenu.addItem(withTitle: "About Colerm", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
         appMenu.addItem(.separator())
+        let checkForUpdatesItem = NSMenuItem(
+            title: "Check for Updates…",
+            action: #selector(checkForUpdates(_:)),
+            keyEquivalent: ""
+        )
+        checkForUpdatesItem.target = self
+        appMenu.addItem(checkForUpdatesItem)
         let settingsItem = NSMenuItem(
             title: "Settings…",
             action: #selector(showSettings(_:)),
@@ -204,6 +221,28 @@ final class ColermApplication: NSObject, NSApplicationDelegate {
         mainMenu.addItem(navigateMenuItem)
 
         return mainMenu
+    }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        if menuItem.action == #selector(checkForUpdates(_:)) {
+            if updateAvailabilityObserver?.hasReadyUpdate == true {
+                return true
+            }
+            return updaterController?.updater.canCheckForUpdates == true
+        }
+        return true
+    }
+
+    @objc func checkForUpdates(_ sender: Any?) {
+        updateAvailabilityObserver?.cancelScheduledRetry()
+        if updateAvailabilityObserver?.installAndRelaunch() == true {
+            return
+        }
+        guard let updaterController,
+              updaterController.updater.canCheckForUpdates else {
+            return
+        }
+        updaterController.checkForUpdates(sender)
     }
 
     @objc private func showSettings(_: Any?) {

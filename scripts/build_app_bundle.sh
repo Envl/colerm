@@ -192,6 +192,7 @@ fi
     printf '%s\n' '  <key>SUPublicEDKey</key>' "  <string>$SPARKLE_PUBLIC_KEY</string>"
     printf '%s\n' '  <key>SUEnableAutomaticChecks</key>' '  <true/>'
     printf '%s\n' '  <key>SUAutomaticallyUpdate</key>' '  <true/>'
+    printf '%s\n' '  <key>SUScheduledCheckInterval</key>' '  <integer>3600</integer>'
     printf '%s\n' '  <key>SURequireSignedFeed</key>' '  <true/>'
     printf '%s\n' '  <key>SUVerifyUpdateBeforeExtraction</key>' '  <true/>'
   fi

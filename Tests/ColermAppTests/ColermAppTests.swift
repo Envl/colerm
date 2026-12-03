@@ -1,6 +1,7 @@
 import XCTest
 import AppKit
 import Carbon
+import Sparkle
 @testable import ColermApp
 
 final class ColermAppTests: XCTestCase {
@@ -2505,6 +2506,114 @@ final class ColermAppTests: XCTestCase {
                 arguments: ["antigravity-language-server"]
             )
         )
+    }
+
+    @MainActor
+    func testUpdateAvailabilityObserverRetriesTransientBackgroundErrorsAndAcceleratesOnNetworkRecovery() {
+        let offlineError = NSError(
+            domain: NSURLErrorDomain,
+            code: NSURLErrorNotConnectedToInternet,
+            userInfo: [NSLocalizedDescriptionKey: "The Internet connection appears to be offline."]
+        )
+        let sparkleDownloadError = NSError(
+            domain: SUSparkleErrorDomain,
+            code: Int(SUError.downloadError.rawValue),
+            userInfo: [NSUnderlyingErrorKey: offlineError]
+        )
+        let noUpdateError = NSError(
+            domain: SUSparkleErrorDomain,
+            code: Int(SUError.noUpdateError.rawValue)
+        )
+        let signatureError = NSError(
+            domain: SUSparkleErrorDomain,
+            code: Int(SUError.signatureError.rawValue)
+        )
+
+        XCTAssertTrue(UpdateAvailabilityObserver.isRetryableBackgroundError(sparkleDownloadError))
+        XCTAssertFalse(UpdateAvailabilityObserver.isRetryableBackgroundError(noUpdateError))
+        XCTAssertFalse(UpdateAvailabilityObserver.isRetryableBackgroundError(signatureError))
+
+        var scheduledDelays: [TimeInterval] = []
+        var scheduledActions: [@MainActor () -> Void] = []
+        var cancelledTimers: [Int] = []
+        var networkRecoveryCallback: (@MainActor () -> Void)?
+        var retryCount = 0
+
+        let observer = UpdateAvailabilityObserver(
+            backgroundRetryDelays: [15, 60],
+            networkRecoveryDelay: 3,
+            scheduleTimer: { delay, action in
+                let index = scheduledDelays.count
+                scheduledDelays.append(delay)
+                scheduledActions.append(action)
+                return {
+                    cancelledTimers.append(index)
+                }
+            },
+            startNetworkRecoveryMonitor: { onRecovered in
+                networkRecoveryCallback = onRecovered
+                return {
+                    networkRecoveryCallback = nil
+                }
+            }
+        )
+        observer.onRetryBackgroundCheck = {
+            retryCount += 1
+        }
+
+        // First transient failure schedules the initial 15s backoff retry and arms network recovery
+        observer.handleCompletedUpdateCycle(updateCheck: .updatesInBackground, error: sparkleDownloadError)
+        XCTAssertEqual(scheduledDelays, [15])
+        XCTAssertNotNil(networkRecoveryCallback)
+
+        // Network recovery cancels the 15s timer and schedules a 3s settle retry
+        networkRecoveryCallback?()
+        XCTAssertEqual(cancelledTimers, [0])
+        XCTAssertEqual(scheduledDelays, [15, 3])
+
+        // Firing the settle timer triggers a background retry
+        scheduledActions[1]()
+        XCTAssertEqual(retryCount, 1)
+
+        // Second failure uses the next backoff delay (60s)
+        observer.handleCompletedUpdateCycle(updateCheck: .updatesInBackground, error: sparkleDownloadError)
+        XCTAssertEqual(scheduledDelays, [15, 3, 60])
+        scheduledActions[2]()
+        XCTAssertEqual(retryCount, 2)
+
+        // Exhausted retries do not schedule another timer
+        observer.handleCompletedUpdateCycle(updateCheck: .updatesInBackground, error: sparkleDownloadError)
+        XCTAssertEqual(scheduledDelays, [15, 3, 60])
+
+        // A clean update cycle resets backoff so future failures start at 15s again
+        observer.handleCompletedUpdateCycle(updateCheck: .updatesInBackground, error: nil)
+        observer.handleCompletedUpdateCycle(updateCheck: .updatesInBackground, error: sparkleDownloadError)
+        XCTAssertEqual(scheduledDelays, [15, 3, 60, 15])
+
+        // Non-retryable or interactive checks do not schedule background retries
+        observer.cancelScheduledRetry()
+        observer.handleCompletedUpdateCycle(updateCheck: .updates, error: sparkleDownloadError)
+        observer.handleCompletedUpdateCycle(updateCheck: .updatesInBackground, error: signatureError)
+        XCTAssertEqual(scheduledDelays, [15, 3, 60, 15])
+    }
+
+    @MainActor
+    func testAppMenuIncludesCheckForUpdatesItemAndValidatesUpdaterAvailability() throws {
+        let app = ColermApplication()
+        let menu = app.makeMainMenu(router: WorkspaceCommandRouter())
+        let appMenu = try XCTUnwrap(menu.items.first?.submenu)
+
+        let checkItem = try XCTUnwrap(
+            appMenu.items.first(where: { $0.title == "Check for Updates…" })
+        )
+        XCTAssertEqual(checkItem.action, #selector(ColermApplication.checkForUpdates(_:)))
+        XCTAssertTrue(checkItem.target === app)
+        XCTAssertFalse(app.validateMenuItem(checkItem))
+
+        let settingsItem = try XCTUnwrap(
+            appMenu.items.first(where: { $0.title == "Settings…" })
+        )
+        XCTAssertTrue(app.validateMenuItem(settingsItem))
     }
 }
 
