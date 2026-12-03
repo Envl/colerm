@@ -16,14 +16,6 @@ struct TerminalTitleBarView: View {
                     .foregroundStyle(ColermTheme.terminalTitleText)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                    .overlay(alignment: .bottomLeading) {
-                        if session.isActive {
-                            Capsule()
-                                .fill(TerminalAccent.forSession(session.id).color)
-                                .frame(height: 2)
-                                .offset(y: 8)
-                        }
-                    }
 
                 Spacer(minLength: 4)
             }
@@ -47,9 +39,15 @@ struct TerminalTitleBarView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(ColermTheme.terminalTitle)
         .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(Color.primary.opacity(0.08))
-                .frame(height: 1)
+            if session.isActive {
+                Rectangle()
+                    .fill(TerminalAccent.forSession(session.id).color)
+                    .frame(height: 2)
+            } else {
+                Rectangle()
+                    .fill(Color.primary.opacity(0.08))
+                    .frame(height: 1)
+            }
         }
     }
 
