@@ -155,6 +155,14 @@ if [[ ! -f "$COLERM_GHOSTTY_ZSH" ]]; then
   echo "Ghostty zsh shell integration was not packaged: $COLERM_GHOSTTY_ZSH" >&2
   exit 1
 fi
+
+# macOS can change its hostname when the network changes. Ghostty validates
+# OSC 7 against the current hostname, but zsh and bash cache it at startup.
+# Resolve it when reporting PWD, preserving the integration's path encoding.
+for integration in "$COLERM_GHOSTTY_ZSH" "$COLERM_GHOSTTY_ZSH_DIR/../bash/ghostty.bash"; do
+  /usr/bin/sed -E -i '' '/]7;(file|kitty-shell-cwd):/s@\$(\{HOST(NAME)?:?-\}|HOSTNAME|HOST)@$(/bin/hostname)@' "$integration"
+done
+
 if [[ -f "$COLERM_METADATA_HOOK" ]]; then
   cp "$COLERM_METADATA_HOOK" "$COLERM_GHOSTTY_ZSH_DIR/colerm-node-metadata.zsh"
   if [[ -f "$ROOT/Resources/shell-integration/zsh/colerm-agent-hook.sh" ]]; then
